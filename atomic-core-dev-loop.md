@@ -266,12 +266,14 @@ If changes exceed **~400 net LOC** or the PR modifies more than **~10 files**, s
 
 ### Phase 4 — PR
 
+**Session tools.** Where `pr-wait`, `pr-land` and `gh-post` are on `PATH` (`command -v pr-wait pr-land gh-post`), use them instead of the raw `gh` steps they replace; where they are absent, run the `gh` fallback shown beside each. `gh-post` wraps `gh pr create`, `gh pr comment`, `gh issue create` and `gh issue comment`: it refuses first-person prose and appends the sign-off and attribution, so bodies are written in passive voice and a hand-typed sign-off is never needed. `pr-wait` blocks until every check on the PR head is terminal and prints one verdict line (`PASS`, `PASS-LOCALCI`, `FAIL`, `BILLING`, `NO-CHECKS`, `TIMEOUT`; exit 0 is green); on a private repo whose hosted jobs are refused for billing it exits 2 and prints the `localci` command to run, after which `pr-wait` is re-run. Record the head SHA the verdict was read on (`gh pr view <number> --json headRefOid -q .headRefOid`) for the merge. `pr-land` is the mechanical merge gate (head branch, head SHA, every check pass/skipping or `localci` success, `--match-head-commit`). It is the gate, **never the permission**: whether this loop may merge at all is still decided by the merge rules in Phase 8.
+
 **`Closes #N` works now, but only for this fork's own numbers.** Issues are enabled on `dmccoystephenson/atomic-core`, so a bare `#N` in a PR body resolves against *this* tracker — write `Closes #N` when the PR genuinely resolves that issue, and let the merge close it. Two cautions: close an issue only when the whole issue is resolved (several seeded issues bundle related items, and a partial fix should say which part it covers rather than closing the lot); and **never `Closes` an upstream number** — reference upstream as a plain link (`context: philbgarner/atomic-core#12`), which makes clear it is not being closed and cannot be, since a fork PR's references resolve against the fork.
 
 ```bash
 git push -u origin feature/<short-description>
 # compose the body with the Write tool to a uniquely-named scratch file first (Phase 3 scratch-file rule)
-gh pr create --repo dmccoystephenson/atomic-core --base master --head feature/<short-description> \
+gh-post pr create --repo dmccoystephenson/atomic-core --base master --head feature/<short-description> \
   --title "..." --body-file <scratch-file-path>
 ```
 
@@ -353,7 +355,7 @@ Perform a self-review. This step is anchored on external signals (the verificati
    #   - ...
    #
    #   <one-line summary; fold any out-of-diff observations into this body>
-   gh pr comment <number> --body-file <scratch-file-path>
+   gh-post pr comment <number> --body-file <scratch-file-path>
    ```
    Remove the scratch file afterward per the scratch-file-handling rule. Reserve inline line-anchored comments for lines this PR actually adds or changes — an inline comment outside the diff hunk is rejected (`HTTP 422: Line could not be resolved`); fold those observations into the comment body instead. Do not retry a 422 with a different line number.
 
@@ -428,7 +430,7 @@ If any inaccuracy is found: fix it, commit, and restart this phase from the top.
 
 **Regression gate.** For each bug fix in this PR, verify the evidence recorded in Phase 4's Tests-fix item is empirical — the defect was *observed* with the fix reverted (in the browser, in `tsc` output, or in a rebuilt artifact) and *observed gone* with it restored — not argued. If absent, do not merge: either produce the evidence or reclassify the change. Per RESEARCH.md §3, regression evidence is the only way to distinguish a real fix from a coincidental patch. This repo has no test suite to fall back on, which makes the gate stricter here, not looser.
 
-**Do-not-auto-merge path check.** Before invoking `gh pr merge`, list the files this PR modifies and check them against the list below. If any modified path matches, do not merge automatically — leave the PR open and report to the user for manual review.
+**Do-not-auto-merge path check.** Before invoking `pr-land` (or `gh pr merge`), list the files this PR modifies and check them against the list below. If any modified path matches, do not merge automatically — leave the PR open and report to the user for manual review.
 
 ```bash
 git diff --name-only origin/master...HEAD
@@ -452,9 +454,12 @@ Repo-specific entries:
 If no modified path matches, proceed:
 
 ```bash
-gh pr merge <number> --repo dmccoystephenson/atomic-core --squash --delete-branch
+pr-land dmccoystephenson/atomic-core <number> --branch feature/<short-description> --sha <head SHA the anchor passed on> --method squash --delete-branch
+# without pr-land: gh pr merge <number> --repo dmccoystephenson/atomic-core --squash --delete-branch --match-head-commit <head SHA the anchor passed on>
 git checkout master && git pull
 ```
+
+`pr-land` refuses (exit 1) when the PR's head branch is not this cycle's branch, its head is not the SHA the anchor passed on, or any check is not pass/skipping; treat a refusal as a red anchor (re-run the CI wait on the new head), never as something to work around. It checks mechanics only: every merge rule in this phase still decides whether to run it at all.
 
 **Review-ready hand-off is a valid terminal state — not a failed cycle.** If `master` turns out to be branch-protected, or repository auto-merge is disabled, a clean, anchor-green PR's true terminal state is *open + self-review posted + awaiting human approval*. **Never use `--admin`** to bypass a deliberately-configured gate, and a later self-audit must not score "could not auto-merge" as a failure. A do-not-auto-merge path match blocks **autonomous** merge only: if the owner explicitly authorizes the merge after being shown which protected path matched, that authorization satisfies the hold — proceed (still run the Phase 7 docs sweep and the regression gate first), and state in the report which path was overridden and by whose authorization.
 
@@ -491,7 +496,7 @@ git checkout master && git pull
 
 3. **For each FAIL item not already tracked, file a labeled issue** so triage knows where the gap belongs:
    ```bash
-   gh issue create --repo dmccoystephenson/atomic-core-dev-loop \
+   gh-post issue create --repo dmccoystephenson/atomic-core-dev-loop \
      --title "<short description of the gap>" \
      --body-file <scratch-file-path> \
      --label <one-of: template-rule | repo-specific | edge-case | research-gap | process>
